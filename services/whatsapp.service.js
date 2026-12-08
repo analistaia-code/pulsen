@@ -45,19 +45,21 @@ const client = new Client({
 
 
 
+// QR variable
+const QRCode = require('qrcode');
 
-client.on('qr', (qr) => {
-  console.log('📱 Escanea este QR con el WhatsApp del sistema:');
-  const baseQr = 'https://qrserver.com';
-  console.log('Abre este enlace para escanear:', baseQr + encodeURIComponent(qr));
-
-  qrcode.generate(qr, { small: true });
+// Dentro de la configuración de tu cliente:
+client.on('qr', async (qr) => {
+  global.qrImage = await QRCode.toDataURL(qr);
+  console.log('QR actualizado. Escanealo entrando a /qr en tu navegador.');
 });
 
 client.on('ready', () => {
   listo = true;
-  console.log('✅ WhatsApp conectado y listo para enviar notificaciones.');
+  global.qrImage = null; // Borra el QR cuando ya se conectó
+  console.log('WhatsApp conectado y listo.');
 });
+
 
 client.on('disconnected', (reason) => {
   listo = false;

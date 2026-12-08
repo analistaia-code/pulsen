@@ -45,6 +45,25 @@ if (!fs.existsSync(uploadDir)) {
 app.use(cors());
 app.use(express.json());
 
+//Para generar QR
+app.get('/qr', (req, res) => {
+  if (!global.qrImage) {
+    return res.send('<h2>WhatsApp ya está conectado o aún está cargando. Recarga en 5 segundos.</h2>');
+  }
+  res.send(`
+    <html>
+      <body style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100vh;font-family:sans-serif;background:#f4f4f4;">
+        <div style="background:white;padding:30px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,0.1);text-align:center;">
+          <h2>Vincula tu WhatsApp</h2>
+          <img src="${global.qrImage}" width="280" height="280" />
+          <p style="color:#666;">Si el código caduca, recarga esta página (F5).</p>
+        </div>
+      </body>
+    </html>
+  `);
+});
+
+
 // 1. Archivos subidos y rutas de la API (SIEMPRE antes de servir el frontend)
 app.use('/uploads_pendientes', express.static(uploadDir));
 app.use('/api/auth', authRoutes);
@@ -54,6 +73,7 @@ app.get('/api/auditoria', verificarToken, soloAdmin, listarLogs);
 app.use('/api/licitaciones', licitacionesRoutes);
 app.use('/uploads_fichas', express.static(path.join(__dirname, 'uploads_fichas')));
 app.use('/api/fichas-tecnicas', fichasRoutes);
+
 
 
 // Evitar devolver index.html si una ruta de API no existe
