@@ -48,7 +48,9 @@ const client = new Client({
 
 client.on('qr', (qr) => {
   console.log('📱 Escanea este QR con el WhatsApp del sistema:');
-  console.log('Abre este enlace para escanear:', `https://qrserver.com{encodeURIComponent(qr)}`);
+  const baseQr = 'https://qrserver.com';
+  console.log('Abre este enlace para escanear:', baseQr + encodeURIComponent(qr));
+
   qrcode.generate(qr, { small: true });
 });
 
