@@ -25,13 +25,12 @@ const client = new Client({
     clientId: 'sesion-v2',
     dataPath: './whatsapp_session_v2'
   }),
-  webVersionCache: {
-    type: 'remote',
-    remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1018915351-alpha.html'
-  },
+  authTimeoutMs: 120000, // Da 2 minutos para que cargue en servidores lentos
+  userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
   puppeteer: {
     ...(isWindows && executablePath ? { executablePath } : {}),
     headless: isWindows ? false : true,
+    timeout: 120000,
     args: [
       '--no-sandbox',
       '--disable-setuid-sandbox',
@@ -39,11 +38,11 @@ const client = new Client({
       '--disable-accelerated-2d-canvas',
       '--no-first-run',
       '--no-zygote',
-      '--single-process',
       '--disable-gpu'
     ]
   }
 });
+
 
 
 
