@@ -18,6 +18,8 @@ const rutasNavegador = [
 const executablePath = rutasNavegador.find((ruta) => fs.existsSync(ruta));
 
 
+const isWindows = process.platform === 'win32';
+
 const client = new Client({
   authStrategy: new LocalAuth({
     clientId: 'sesion-v2',
@@ -28,16 +30,21 @@ const client = new Client({
     remotePath: 'https://raw.githubusercontent.com/wppconnect-team/wa-version/main/html/2.3000.1018915351-alpha.html'
   },
   puppeteer: {
-    executablePath,
-    headless: false, // <-- Te permite ver la ventana real de Chrome/Edge
+    ...(isWindows && executablePath ? { executablePath } : {}),
+    headless: isWindows ? false : true,
     args: [
       '--no-sandbox',
       '--disable-setuid-sandbox',
       '--disable-dev-shm-usage',
+      '--disable-accelerated-2d-canvas',
+      '--no-first-run',
+      '--no-zygote',
+      '--single-process',
       '--disable-gpu'
     ]
   }
 });
+
 
 
 client.on('qr', (qr) => {
