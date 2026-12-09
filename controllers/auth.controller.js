@@ -3,6 +3,15 @@ const jwt = require('jsonwebtoken');
 const db = require('../config/db');
 const { registrarActividad } = require('../services/auditoria.service');
 
+const AREAS_VALIDAS = [
+  'Proyectos',
+  'Cuentas por cobrar',
+  'Licitaciones',
+  'Entregas',
+  'Compras y Cotizaciones',
+  'Compras finales'
+];
+
 // Crea un usuario ADMIN inicial si aún no existe ningún usuario en la BD
 async function asegurarAdminInicial() {
   try {
@@ -10,8 +19,8 @@ async function asegurarAdminInicial() {
     if (total === 0) {
       const hash = await bcrypt.hash('Admin123*', 10);
       await db.query(
-        `INSERT INTO usuarios (nombre_completo, email, password_hash, rol) 
-         VALUES ('Administrador General', 'admin@empresa.mx', ?, 'ADMIN')`,
+        `INSERT INTO usuarios (nombre_completo, email, password_hash, rol, area) 
+         VALUES ('Administrador General', 'admin@empresa.mx', ?, 'ADMIN', 'Proyectos')`,
         [hash]
       );
       console.log('👤 Usuario inicial creado -> Email: admin@empresa.mx | Pass: Admin123*');
@@ -48,6 +57,7 @@ async function login(req, res) {
         id: usuario.id,
         email: usuario.email,
         rol: usuario.rol,
+        area: usuario.area || 'Proyectos',
         nombre_completo: usuario.nombre_completo
       },
       process.env.JWT_SECRET,
@@ -60,7 +70,8 @@ async function login(req, res) {
         id: usuario.id,
         nombre_completo: usuario.nombre_completo,
         email: usuario.email,
-        rol: usuario.rol
+        rol: usuario.rol,
+        area: usuario.area || 'Proyectos'
       }
     });
   } catch (error) {
@@ -74,12 +85,12 @@ async function listarUsuarios(req, res) {
   try {
     if (req.user.rol === 'ADMIN') {
       const [rows] = await db.query(
-        'SELECT id, nombre_completo, email, telefono, rol, activo, created_at FROM usuarios ORDER BY nombre_completo ASC'
+        'SELECT id, nombre_completo, email, telefono, rol, area, activo, created_at FROM usuarios ORDER BY nombre_completo ASC'
       );
       return res.json(rows);
     } else {
       const [rows] = await db.query(
-        'SELECT id, nombre_completo, email, telefono, rol, activo FROM usuarios WHERE id = ?',
+        'SELECT id, nombre_completo, email, telefono, rol, area, activo FROM usuarios WHERE id = ?',
         [req.user.id]
       );
       return res.json(rows);
@@ -91,7 +102,7 @@ async function listarUsuarios(req, res) {
 
 // 2. Crear nueva persona / usuario (Solo ADMIN)
 async function crearUsuario(req, res) {
-  const { nombre_completo, email, telefono, password, rol } = req.body;
+  const { nombre_completo, email, telefono, password, rol, area } = req.body;
   if (!nombre_completo || !email || !password) {
     return res.status(400).json({ mensaje: 'Nombre, correo y contraseña son obligatorios.' });
   }
@@ -104,21 +115,20 @@ async function crearUsuario(req, res) {
 
     const hash = await bcrypt.hash(password.trim(), 10);
     const rolValido = rol === 'ADMIN' ? 'ADMIN' : 'USUARIO';
+    const areaValida = AREAS_VALIDAS.includes(area) ? area : 'Proyectos';
     const telLimpio = telefono ? String(telefono).replace(/\D/g, '') : null;
 
-    await db.query(
-      'INSERT INTO usuarios (nombre_completo, email, telefono, password_hash, rol) VALUES (?, ?, ?, ?, ?)',
-      [nombre_completo.trim(), email.trim(), telLimpio || null, hash, rolValido]
+    const [result] = await db.query(
+      'INSERT INTO usuarios (nombre_completo, email, telefono, password_hash, rol, area) VALUES (?, ?, ?, ?, ?, ?)',
+      [nombre_completo.trim(), email.trim(), telLimpio || null, hash, rolValido, areaValida]
     );
 
-        // Al crear, editar o eliminar un usuario:
     registrarActividad(req, {
-      accion: 'CREAR', // o 'EDITAR' / 'ELIMINAR'
+      accion: 'CREAR',
       modulo: 'USUARIOS',
-      registroId: usuarioAfectadoId,
-      descripcion: `Registró al usuario ${nombre_completo} (${rol})`
+      registroId: result.insertId,
+      descripcion: `Registró al usuario ${nombre_completo.trim()} (${rolValido} - ${areaValida})`
     });
-
 
     res.status(201).json({ mensaje: 'Usuario registrado correctamente.' });
   } catch (error) {
@@ -142,7 +152,7 @@ async function cambiarEstadoUsuario(req, res) {
 // 3. Actualizar usuario (Solo ADMIN)
 async function actualizarUsuario(req, res) {
   const { id } = req.params;
-  const { nombre_completo, email, telefono, rol, activo, password } = req.body;
+  const { nombre_completo, email, telefono, rol, area, activo, password } = req.body;
 
   if (!nombre_completo || !email) {
     return res.status(400).json({ mensaje: 'Nombre y correo son obligatorios.' });
@@ -158,6 +168,7 @@ async function actualizarUsuario(req, res) {
     }
 
     const rolValido = rol === 'ADMIN' ? 'ADMIN' : 'USUARIO';
+    const areaValida = AREAS_VALIDAS.includes(area) ? area : 'Proyectos';
     const estadoActivo = activo === false || activo === 0 ? 0 : 1;
     const telLimpio = telefono ? String(telefono).replace(/\D/g, '') : null;
 
@@ -165,16 +176,16 @@ async function actualizarUsuario(req, res) {
       const hash = await bcrypt.hash(password.trim(), 10);
       await db.query(
         `UPDATE usuarios 
-         SET nombre_completo = ?, email = ?, telefono = ?, rol = ?, activo = ?, password_hash = ?
+         SET nombre_completo = ?, email = ?, telefono = ?, rol = ?, area = ?, activo = ?, password_hash = ?
          WHERE id = ?`,
-        [nombre_completo.trim(), email.trim(), telLimpio || null, rolValido, estadoActivo, hash, id]
+        [nombre_completo.trim(), email.trim(), telLimpio || null, rolValido, areaValida, estadoActivo, hash, id]
       );
     } else {
       await db.query(
         `UPDATE usuarios 
-         SET nombre_completo = ?, email = ?, telefono = ?, rol = ?, activo = ?
+         SET nombre_completo = ?, email = ?, telefono = ?, rol = ?, area = ?, activo = ?
          WHERE id = ?`,
-        [nombre_completo.trim(), email.trim(), telLimpio || null, rolValido, estadoActivo, id]
+        [nombre_completo.trim(), email.trim(), telLimpio || null, rolValido, areaValida, estadoActivo, id]
       );
     }
 
@@ -197,7 +208,6 @@ async function eliminarUsuario(req, res) {
     await db.query('DELETE FROM usuarios WHERE id = ?', [id]);
     res.json({ mensaje: 'Usuario eliminado correctamente.' });
   } catch (error) {
-    // Si tiene pendientes o registros ligados por llave foránea (ER_ROW_IS_REFERENCED_2)
     if (error.code === 'ER_ROW_IS_REFERENCED_2') {
       return res.status(400).json({
         mensaje: 'No se puede eliminar porque tiene pendientes o registros asignados. Edítalo y márcalo como Inactivo.'
@@ -208,11 +218,6 @@ async function eliminarUsuario(req, res) {
   }
 }
 
-
-
-
-
-
 module.exports = {
   asegurarAdminInicial,
   login,
@@ -220,6 +225,5 @@ module.exports = {
   crearUsuario,
   cambiarEstadoUsuario,
   actualizarUsuario,
-  eliminarUsuario,
-  cambiarEstadoUsuario
+  eliminarUsuario
 };

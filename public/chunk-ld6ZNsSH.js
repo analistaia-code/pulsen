@@ -1,0 +1,1 @@
+var o=[`Proyectos`,`Cuentas por cobrar`,`Licitaciones`,`Entregas`,`Compras y Cotizaciones`,`Compras finales`];export{o as t};

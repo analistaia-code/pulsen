@@ -5,9 +5,18 @@ const ExcelJS = require('exceljs');
 const { notificarNuevoPendiente } = require('../services/notificaciones.service');
 const { registrarActividad } = require('../services/auditoria.service');
 
-// 1. Listar pendientes según el rol (ADMIN ve todos y filtra por persona; USUARIO solo los suyos)
+const AREAS_VALIDAS = [
+  'Proyectos',
+  'Cuentas por cobrar',
+  'Licitaciones',
+  'Entregas',
+  'Compras y Cotizaciones',
+  'Compras finales'
+];
+
+// 1. Listar pendientes según el rol y filtros (usuario_id, estatus, area)
 async function listarPendientes(req, res) {
-  const { usuario_id, estatus } = req.query;
+  const { usuario_id, estatus, area } = req.query;
   const esAdmin = req.user.rol === 'ADMIN';
 
   try {
@@ -15,6 +24,7 @@ async function listarPendientes(req, res) {
       SELECT 
         p.*,
         ua.nombre_completo AS asignado_nombre,
+        ua.area AS asignado_area,
         uc.nombre_completo AS creador_nombre,
         (SELECT COUNT(*) FROM pendiente_documentos d WHERE d.pendiente_id = p.id) AS total_documentos,
         (SELECT COUNT(*) FROM pendiente_comentarios c WHERE c.pendiente_id = p.id) AS total_comentarios
@@ -38,6 +48,11 @@ async function listarPendientes(req, res) {
       params.push(estatus);
     }
 
+    if (area && area !== 'TODAS') {
+      sql += ' AND p.area = ?';
+      params.push(area);
+    }
+
     sql += ` ORDER BY FIELD(p.estatus, 'PENDIENTE', 'EN_PROCESO', 'VALIDADO_USUARIO', 'CERRADO'), 
              FIELD(p.prioridad, 'URGENTE', 'ALTA', 'MEDIA', 'BAJA'), p.fecha_limite ASC, p.id DESC`;
 
@@ -56,7 +71,7 @@ async function obtenerDetallePendiente(req, res) {
 
   try {
     const [[pendiente]] = await db.query(
-      `SELECT p.*, ua.nombre_completo AS asignado_nombre, uc.nombre_completo AS creador_nombre
+      `SELECT p.*, ua.nombre_completo AS asignado_nombre, ua.area AS asignado_area, uc.nombre_completo AS creador_nombre
        FROM pendientes p
        JOIN usuarios ua ON p.asignado_a = ua.id
        JOIN usuarios uc ON p.creado_por = uc.id
@@ -94,7 +109,7 @@ async function obtenerDetallePendiente(req, res) {
 
 // 3. Crear pendiente (ADMIN puede asignar a cualquiera; USUARIO solo a sí mismo)
 async function crearPendiente(req, res) {
-  const { titulo, descripcion, prioridad, fecha_limite, asignado_a } = req.body;
+  const { titulo, descripcion, prioridad, fecha_limite, asignado_a, area } = req.body;
   const esAdmin = req.user.rol === 'ADMIN';
 
   if (!titulo || titulo.trim() === '') {
@@ -105,15 +120,23 @@ async function crearPendiente(req, res) {
   const prioValida = ['BAJA', 'MEDIA', 'ALTA', 'URGENTE'].includes(prioridad) ? prioridad : 'MEDIA';
 
   try {
+    // Si no viene un área válida en la petición, hereda el área del usuario asignado
+    let areaValida = AREAS_VALIDAS.includes(area) ? area : null;
+    if (!areaValida) {
+      const [[destinatario]] = await db.query('SELECT area FROM usuarios WHERE id = ?', [destinatarioId]);
+      areaValida = destinatario?.area && AREAS_VALIDAS.includes(destinatario.area)
+        ? destinatario.area
+        : (req.user.area || 'Proyectos');
+    }
+
     const [result] = await db.query(
-      'INSERT INTO pendientes (titulo, descripcion, asignado_a, creado_por, prioridad, fecha_limite) VALUES (?, ?, ?, ?, ?, ?)',
-      [titulo.trim(), descripcion || null, destinatarioId, req.user.id, prioValida, fecha_limite || null]
+      'INSERT INTO pendientes (titulo, descripcion, asignado_a, creado_por, prioridad, area, fecha_limite) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [titulo.trim(), descripcion || null, destinatarioId, req.user.id, prioValida, areaValida, fecha_limite || null]
     );
 
     const pendienteId = result.insertId;
     const documentosAdjuntos = [];
 
-    // 1. Guardar documentos adjuntos en BD y recolectar rutas
     if (req.files && req.files.length > 0) {
       for (const file of req.files) {
         const url = `/uploads_pendientes/${file.filename}`;
@@ -129,16 +152,14 @@ async function crearPendiente(req, res) {
       }
     }
 
-    // 2. Registrar en auditoría (ya con pendienteId y documentosAdjuntos listos)
     registrarActividad(req, {
       accion: 'CREAR',
       modulo: 'PENDIENTES',
       registroId: pendienteId,
-      descripcion: `Creó el pendiente "${titulo.trim()}" (Prioridad: ${prioValida})`,
-      detalles: { asignado_a: destinatarioId, adjuntos: documentosAdjuntos.length }
+      descripcion: `Creó el pendiente "${titulo.trim()}" en área ${areaValida} (Prioridad: ${prioValida})`,
+      detalles: { asignado_a: destinatarioId, area: areaValida, adjuntos: documentosAdjuntos.length }
     });
 
-    // 3. Disparar notificación inmediata (Email + WhatsApp)
     notificarNuevoPendiente(
       pendienteId,
       destinatarioId,
@@ -159,21 +180,29 @@ async function crearPendiente(req, res) {
 // 4. Actualizar datos del pendiente (Solo ADMIN)
 async function actualizarPendiente(req, res) {
   const { id } = req.params;
-  const { titulo, descripcion, prioridad, fecha_limite, asignado_a, estatus } = req.body;
+  const { titulo, descripcion, prioridad, fecha_limite, asignado_a, estatus, area } = req.body;
 
   try {
+    let areaValida = AREAS_VALIDAS.includes(area) ? area : null;
+    if (!areaValida && asignado_a) {
+      const [[destinatario]] = await db.query('SELECT area FROM usuarios WHERE id = ?', [asignado_a]);
+      areaValida = destinatario?.area || 'Proyectos';
+    } else if (!areaValida) {
+      areaValida = 'Proyectos';
+    }
+
     await db.query(
       `UPDATE pendientes 
-       SET titulo = ?, descripcion = ?, prioridad = ?, fecha_limite = ?, asignado_a = ?, estatus = ?
+       SET titulo = ?, descripcion = ?, prioridad = ?, area = ?, fecha_limite = ?, asignado_a = ?, estatus = ?
        WHERE id = ?`,
-      [titulo.trim(), descripcion || null, prioridad, fecha_limite || null, asignado_a, estatus, id]
+      [titulo.trim(), descripcion || null, prioridad, areaValida, fecha_limite || null, asignado_a, estatus, id]
     );
 
     registrarActividad(req, {
       accion: 'EDITAR',
       modulo: 'PENDIENTES',
       registroId: Number(id),
-      descripcion: `Editó el pendiente #${id} ("${titulo.trim()}") - Estatus: ${estatus}`
+      descripcion: `Editó el pendiente #${id} ("${titulo.trim()}") - Área: ${areaValida} - Estatus: ${estatus}`
     });
 
     res.json({ mensaje: 'Pendiente actualizado correctamente.' });
@@ -352,7 +381,7 @@ async function eliminarPendiente(req, res) {
 
 // 10. Exportar pendientes a Excel
 async function exportarPendientesExcel(req, res) {
-  const { usuario_id, estatus } = req.query;
+  const { usuario_id, estatus, area } = req.query;
   const esAdmin = req.user.rol === 'ADMIN';
 
   try {
@@ -361,6 +390,7 @@ async function exportarPendientesExcel(req, res) {
         p.id,
         p.titulo,
         p.descripcion,
+        p.area,
         p.prioridad,
         p.estatus,
         p.fecha_limite,
@@ -391,6 +421,11 @@ async function exportarPendientesExcel(req, res) {
       params.push(estatus);
     }
 
+    if (area && area !== 'TODAS') {
+      sql += ' AND p.area = ?';
+      params.push(area);
+    }
+
     sql += ` ORDER BY FIELD(p.estatus, 'PENDIENTE', 'EN_PROCESO', 'VALIDADO_USUARIO', 'CERRADO'),
              FIELD(p.prioridad, 'URGENTE', 'ALTA', 'MEDIA', 'BAJA'), p.fecha_limite ASC, p.id DESC`;
 
@@ -405,6 +440,7 @@ async function exportarPendientesExcel(req, res) {
 
     const headerRow = ws.addRow([
       'ID',
+      'ÁREA',
       'TÍTULO',
       'DESCRIPCIÓN',
       'RESPONSABLE',
@@ -430,6 +466,7 @@ async function exportarPendientesExcel(req, res) {
     rows.forEach((p) => {
       ws.addRow([
         p.id,
+        p.area || 'Proyectos',
         p.titulo,
         p.descripcion || '',
         p.asignado_nombre,
@@ -447,6 +484,7 @@ async function exportarPendientesExcel(req, res) {
 
     ws.columns = [
       { width: 8 },
+      { width: 24 },
       { width: 34 },
       { width: 42 },
       { width: 24 },
